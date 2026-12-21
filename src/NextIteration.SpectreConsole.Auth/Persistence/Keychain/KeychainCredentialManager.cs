@@ -214,11 +214,12 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
                 return Task.FromResult(false);
             }
 
-            DeleteItem(match.Value.Service, match.Value.Account!);
-            WaitUntilConsistent(() => IsCredentialGone(match.Value.Service, accountId));
+            var service = match.Value.Service;
+            DeleteItem(service, match.Value.Account!);
+            WaitUntilConsistent(() => IsCredentialGone(service, accountId));
 
             // Clear the selection record if it pointed at this credential.
-            var providerName = ProviderNameFromService(match.Value.Service);
+            var providerName = ProviderNameFromService(service);
             if (providerName is not null)
             {
                 var selected = ReadSelection(providerName);
