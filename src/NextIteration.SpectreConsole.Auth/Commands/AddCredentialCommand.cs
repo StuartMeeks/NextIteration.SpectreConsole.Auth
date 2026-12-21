@@ -90,8 +90,17 @@ namespace NextIteration.SpectreConsole.Auth.Commands
                 // Ask if user wants to select this credential as active
                 if (await AnsiConsole.ConfirmAsync("Do you want to set this as the active credential for this environment?", cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
-                    _ = await _credentialManager.SelectCredentialAsync(accountId, cancellationToken).ConfigureAwait(false);
-                    AnsiConsole.MarkupLine("[green]Credential selected as active.[/]");
+                    // Report what actually happened. This used to discard the result and claim
+                    // success, so a select that missed the just-added credential left nothing
+                    // selected while the user was told otherwise.
+                    if (await _credentialManager.SelectCredentialAsync(accountId, cancellationToken).ConfigureAwait(false))
+                    {
+                        AnsiConsole.MarkupLine("[green]Credential selected as active.[/]");
+                    }
+                    else
+                    {
+                        AnsiConsole.MarkupLine($"[yellow]The credential was added but could not be selected. Run [bold]accounts select {accountId}[/] to activate it.[/]");
+                    }
                 }
 
                 return 0;

@@ -84,25 +84,62 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
             // keychain access, so a caller doing add-then-select/delete — e.g.
             // `accounts add` offering to activate the new credential — can race
             // the item's own appearance and see the follow-up lookup miss it.
-            // Confirm the item is queryable before returning so that can't happen.
-            ConfirmItemVisible(attrs.Service, accountId);
+            // Wait until every lookup path sees it; see WaitUntilConsistent.
+            WaitUntilConsistent(() => IsCredentialVisible(attrs.Service, accountId));
 
             return Task.FromResult(accountId);
         }
 
         /// <summary>
-        /// Polls for a just-added item to become visible to
-        /// <c>SecItemCopyMatching</c>, closing the brief add-visibility window.
-        /// Best-effort: returns after a bounded wait even if the item never
-        /// appears, leaving any genuine failure to the caller's own lookup.
+        /// Waits, bounded, until <paramref name="isConsistent"/> holds — closing the window
+        /// in which a write is not yet reflected by every Keychain query path.
         /// </summary>
-        private void ConfirmItemVisible(string service, string account)
+        /// <remarks>
+        /// <para>
+        /// This backend reads through three query shapes: an exact service + account lookup
+        /// (<see cref="QuerySingleItem"/>), a per-service scan (<see cref="QueryItems"/>, used
+        /// by <c>list</c>), and an app-wide class scan (<see cref="QueryAllItemsForApp"/>, used
+        /// to find a credential by account id alone). Under concurrent keychain access a write
+        /// can become visible to one before another. Confirming a new item through the exact
+        /// lookup alone, as this backend used to, did not stop the app-wide scan missing it:
+        /// <c>accounts add</c> then offered to select the new credential, the select's by-id
+        /// lookup missed it and returned <see langword="false"/>, and the command still
+        /// reported it selected. The macOS CI legs hit the same race as intermittent test
+        /// failures across several tests (#61).
+        /// </para>
+        /// <para>
+        /// Every write therefore waits until each read path a follow-up call uses reflects it.
+        /// In the common case the first check passes and nothing waits. Best-effort: after
+        /// about a second the write returns anyway, leaving any genuine failure to surface from
+        /// the caller's own next call rather than hanging here.
+        /// </para>
+        /// </remarks>
+        private static void WaitUntilConsistent(Func<bool> isConsistent)
         {
-            const int maxAttempts = 20;
+            const int maxAttempts = 40;
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                if (QuerySingleItem(service, account, includeData: false) is not null)
+                try
                 {
+                    if (isConsistent())
+                    {
+                        return;
+                    }
+                }
+                catch (KeychainUserCanceledException)
+                {
+                    // The user refused a prompt. Asking again would prompt again; stop. The
+                    // write itself succeeded, so it is not failed here.
+                    return;
+                }
+                catch (InvalidOperationException) when (attempt < maxAttempts)
+                {
+                    // A contended keychain can reject a query outright (OSStatus -67701)
+                    // rather than answer it late. Treat that as "not yet" and poll again.
+                }
+                catch (InvalidOperationException)
+                {
+                    // Out of attempts: the write itself succeeded, so don't fail it here.
                     return;
                 }
 
@@ -112,6 +149,18 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
                 }
             }
         }
+
+        /// <summary>Whether a credential item is visible to every read path.</summary>
+        private bool IsCredentialVisible(string service, string account) =>
+            QuerySingleItem(service, account, includeData: false) is not null
+            && QueryItems(service, includeData: false).Any(i => string.Equals(i.Account, account, StringComparison.OrdinalIgnoreCase))
+            && FindItemByAccountId(account) is not null;
+
+        /// <summary>Whether a credential item is gone from every read path.</summary>
+        private bool IsCredentialGone(string service, string account) =>
+            QuerySingleItem(service, account, includeData: false) is null
+            && !QueryItems(service, includeData: false).Any(i => string.Equals(i.Account, account, StringComparison.OrdinalIgnoreCase))
+            && FindItemByAccountId(account) is null;
 
         /// <inheritdoc />
         public Task<IEnumerable<CredentialSummary>> ListCredentialsAsync(string providerName, CancellationToken cancellationToken = default)
@@ -165,10 +214,12 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
                 return Task.FromResult(false);
             }
 
-            DeleteItem(match.Value.Service, match.Value.Account!);
+            var service = match.Value.Service;
+            DeleteItem(service, match.Value.Account!);
+            WaitUntilConsistent(() => IsCredentialGone(service, accountId));
 
             // Clear the selection record if it pointed at this credential.
-            var providerName = ProviderNameFromService(match.Value.Service);
+            var providerName = ProviderNameFromService(service);
             if (providerName is not null)
             {
                 var selected = ReadSelection(providerName);
@@ -359,6 +410,7 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
                 Data = Encoding.UTF8.GetBytes(credential.CredentialData),
                 OwnerAppIdentifier = _appIdentifier,
             });
+            WaitUntilConsistent(() => IsCredentialVisible(service, credential.AccountId));
 
             if (credential.IsSelected)
             {
@@ -390,7 +442,13 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
                 return Task.FromResult(false);
             }
 
-            UpdateItemData(match.Value.Service, match.Value.Account!, Encoding.UTF8.GetBytes(credentialData));
+            var (service, account) = (match.Value.Service, match.Value.Account!);
+            UpdateItemData(service, account, Encoding.UTF8.GetBytes(credentialData));
+            WaitUntilConsistent(() =>
+            {
+                var data = QuerySingleItem(service, account, includeData: true)?.Data;
+                return data is not null && Encoding.UTF8.GetString(data) == credentialData;
+            });
             return Task.FromResult(true);
         }
 
@@ -505,9 +563,18 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
             {
                 UpdateItemData(SelectionsService, providerName, bytes);
             }
+
+            // The selection is a separate item that the next read goes looking for —
+            // GetSelectedCredentialAsync, or IsSelected in ListCredentialsAsync. Return only
+            // once it reads back, so select-then-read cannot see the old selection (#61).
+            WaitUntilConsistent(() => string.Equals(ReadSelection(providerName), accountId, StringComparison.OrdinalIgnoreCase));
         }
 
-        private void DeleteSelection(string providerName) => DeleteItem(SelectionsService, providerName);
+        private void DeleteSelection(string providerName)
+        {
+            DeleteItem(SelectionsService, providerName);
+            WaitUntilConsistent(() => ReadSelection(providerName) is null);
+        }
 
         private (string Service, string? Account)? FindItemByAccountId(string accountId)
         {
@@ -976,9 +1043,16 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
 
             if (status == ErrSecUserCanceled)
             {
-                throw new InvalidOperationException($"{operation}: user cancelled the keychain prompt.");
+                throw new KeychainUserCanceledException($"{operation}: user cancelled the keychain prompt.");
             }
             throw new InvalidOperationException($"{operation} failed: OSStatus {status}.");
         }
+
+        /// <summary>
+        /// The user dismissed a keychain prompt. Still an <see cref="InvalidOperationException"/>
+        /// to callers; the subtype exists so <see cref="WaitUntilConsistent"/> can stop at once
+        /// rather than treat a refusal as transient and prompt again.
+        /// </summary>
+        private sealed class KeychainUserCanceledException(string message) : InvalidOperationException(message);
     }
 }
