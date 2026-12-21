@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] — 2026-12-21
+
+Fixes a race in the **macOS Keychain backend**: a call made straight after a write could miss
+the item just written. The visible symptom was `accounts add` reporting a credential selected
+when it wasn't. The other backends are unchanged.
+
+No public API or dependency floor changed. The provider packages' `[2.x, 3.0.0)` range
+admits 2.4.1 without a re-cut.
+
 ### Fixed
 
 - **The Keychain backend no longer returns from a write before every lookup can see it.**
@@ -1056,7 +1065,8 @@ Consumers needed a way to read a specific stored credential's secret at runtime 
 - SourceLink, deterministic builds, embedded symbols, published symbol packages.
 - `TreatWarningsAsErrors=true`, `AnalysisLevel=latest` — zero-warning public API.
 
-[Unreleased]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.4.1
 [2.4.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.4.0
 [2.3.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.3.0
 [2.2.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.2.0
