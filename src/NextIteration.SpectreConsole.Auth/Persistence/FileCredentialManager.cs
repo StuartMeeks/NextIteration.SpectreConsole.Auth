@@ -463,6 +463,49 @@ namespace NextIteration.SpectreConsole.Auth.Persistence
             }
         }
 
+        /// <inheritdoc />
+        /// <remarks>
+        /// Re-encrypts the payload and atomically rewrites the credential's own file via
+        /// <see cref="AtomicFile"/>, so a failure partway leaves the previous payload in place.
+        /// Every other field is copied from the stored record, and <c>selections.json</c> is
+        /// not touched.
+        /// </remarks>
+        public async Task<bool> ReplaceCredentialAsync(string accountId, string credentialData, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(credentialData);
+            if (!IsValidAccountId(accountId))
+            {
+                return false;
+            }
+
+            var found = await FindCredentialByAccountIdAsync(accountId, cancellationToken).ConfigureAwait(false);
+            if (found is null)
+            {
+                return false;
+            }
+
+            var (filePath, existing) = found.Value;
+            var encryptedCredentialData = await _encryption.EncryptAsync(credentialData).ConfigureAwait(false);
+
+            var updated = new StoredCredential
+            {
+                AccountId = existing.AccountId,
+                AccountName = existing.AccountName,
+                ProviderName = existing.ProviderName,
+                Environment = existing.Environment,
+                CredentialData = encryptedCredentialData,
+                CreatedAt = existing.CreatedAt,
+            };
+
+            await AtomicFile.WriteAllTextAsync(
+                filePath,
+                JsonSerializer.Serialize(updated, _jsonOptions),
+                OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                cancellationToken).ConfigureAwait(false);
+
+            return true;
+        }
+
         /// <summary>
         /// Restricts the set of characters allowed in a provider name so it is
         /// safe to use as a filename prefix. Prevents path-traversal attacks

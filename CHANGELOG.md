@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ICredentialManager.ReplaceCredentialAsync(accountId, credentialData)`** updates a stored
+  credential's payload in place. It keeps the account id, name, provider, environment, creation
+  time and selection, so a selected credential stays selected and the next
+  `GetSelectedCredentialAsync` returns the new payload. It returns `false` for an unknown or
+  malformed id. The use case is a secret that rotates: a short-lived session cookie pasted
+  before each run, an expiring PAT, a rotated client secret. Before this, the options were
+  `AddCredentialAsync`, which piles up stale entries that each need selecting again;
+  delete-then-add, which changes the id; or `RestoreCredentialAsync`, which is the import
+  path for untrusted archives and needs a full `CredentialExport` (#113).
+  - **Each shipped backend replaces in a single write.** File: re-encrypts and rewrites the
+    credential's own file through `AtomicFile`. Keychain: `SecItemUpdate` on the item's
+    data, which also keeps its creation date. libsecret: re-stores with the item's own
+    attributes copied unchanged, which the Secret Service treats as a replace.
+  - **Not a breaking change.** The member has a default implementation built on
+    `GetProviderNamesAsync`, `ListCredentialsAsync` and `RestoreCredentialAsync`, so
+    existing `ICredentialManager` implementations, including the provider packages' test
+    doubles, keep compiling. The default is correct but not atomic against concurrent
+    writers; the remarks say so.
+- **`accounts replace [id]`** replaces a credential's secret from the CLI. It is **opt-in per
+  provider**: a provider registers the new optional **`ICredentialReplacer`**, and only its
+  credentials are offered. A replacer is given the current payload, or `null` when it can't be
+  read on this machine, so it can prompt for just the rotating part and carry the rest across.
+  It returns no environment, so the environment can't change. The command does not re-run
+  `ICredentialCollector` because a collector builds a credential from scratch: it would ask
+  for every field again, including the environment.
+
+Both are additive. The provider packages' `[2.x, 3.0.0)` range admits this release without a
+re-cut.
+
 ### Changed
 
 - **The `test` matrix replaces `macos-14` with `macos-26`.** GitHub retired the macOS 14

@@ -12,8 +12,8 @@ namespace NextIteration.SpectreConsole.Auth
     {
         /// <summary>
         /// Registers the <c>accounts</c> branch of credential-management commands
-        /// (<c>add</c>, <c>list</c>, <c>select</c>, <c>delete</c>, <c>export</c>,
-        /// <c>import</c>, <c>info</c>).
+        /// (<c>add</c>, <c>list</c>, <c>select</c>, <c>replace</c>, <c>delete</c>,
+        /// <c>export</c>, <c>import</c>, <c>info</c>).
         /// </summary>
         public static IConfigurator AddAccountsBranch(this IConfigurator configurator)
         {
@@ -39,6 +39,11 @@ namespace NextIteration.SpectreConsole.Auth
                     .WithDescription("Select an active credential")
                     .WithExample("accounts", "select", "12345678-1234-1234-1234-123456789012")
                     .WithExample("accounts", "select");
+
+                accounts.AddCommand<ReplaceCredentialCommand>("replace")
+                    .WithDescription("Replace a credential's secret, keeping its id and selection")
+                    .WithExample("accounts", "replace", "12345678-1234-1234-1234-123456789012")
+                    .WithExample("accounts", "replace");
 
                 accounts.AddCommand<ExportCredentialsCommand>("export")
                     .WithDescription("Export all credentials to an encrypted archive")

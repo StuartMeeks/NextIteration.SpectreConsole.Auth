@@ -124,6 +124,7 @@ public sealed class SyncCommand(AdobeAuthenticationService auth) : AsyncCommand
 | `accounts add` | Interactive: pick a provider, name the credential, fill in provider-specific fields. |
 | `accounts list` | Table of stored credentials, grouped by provider, with provider-specific columns (masked tokens, URLs, etc.). Entries whose payload cannot be read are still listed, marked `(unreadable)`, so you can see and remove them. |
 | `accounts select [id]` | Mark one credential as the active one for its provider. Subsequent `AuthenticateAsync()` calls use it. |
+| `accounts replace [id]` | Replace a credential's secret in place — a rotated token, a fresh session cookie. Keeps its id, name, environment and selection, so `AuthenticateAsync()` picks up the new value at once. Offered only for providers that register an `ICredentialReplacer` (see below). |
 | `accounts delete [id] [--force]` | Remove a credential. Clears the selection if it pointed at the deleted entry. |
 | `accounts export <file> [--force]` | Write every credential to a single passphrase-encrypted archive. |
 | `accounts import <file> [--on-conflict skip\|overwrite]` | Restore credentials from an archive into this machine's store. |
@@ -293,10 +294,34 @@ public sealed class GitHubCredentialSummaryProvider : ICredentialSummaryProvider
     }
 }
 
-// 6. Register in DI.
+// 6. (Optional) The replacer — opts the provider into `accounts replace`.
+//    It receives the current payload (null if it can't be read on this machine),
+//    so it can prompt for just the part that rotates. The environment never changes.
+public sealed class GitHubCredentialReplacer : ICredentialReplacer
+{
+    public string ProviderName => GitHubCredential.ProviderName;
+
+    public async Task<string> CollectReplacementAsync(
+        string? currentCredentialData, CancellationToken cancellationToken = default)
+    {
+        var current = currentCredentialData is null
+            ? null
+            : JsonSerializer.Deserialize<GitHubCredential>(currentCredentialData);
+        var pat = await AnsiConsole.PromptAsync(
+            new TextPrompt<string>("New GitHub personal access token:").Secret(), cancellationToken);
+        return JsonSerializer.Serialize(new GitHubCredential
+        {
+            PersonalAccessToken = pat,
+            Environment = current?.Environment ?? "Production",
+        });
+    }
+}
+
+// 7. Register in DI.
 services.AddSingleton<GitHubAuthenticationService>();
 services.AddSingleton<ICredentialCollector, GitHubCredentialCollector>();
 services.AddSingleton<ICredentialSummaryProvider, GitHubCredentialSummaryProvider>();
+services.AddSingleton<ICredentialReplacer, GitHubCredentialReplacer>();   // optional
 ```
 
 That's everything. `my-cli accounts add` now shows `GitHub` as a provider option, stores an encrypted `GitHubCredential`, and `my-cli accounts list` renders the masked token.
@@ -410,6 +435,31 @@ registered by type — `AddSingleton<ICredentialManager, FileCredentialManager>(
 ### Multiple credentials per provider
 
 You can store as many credentials per provider as you like. `accounts select` activates one at a time per provider — so `Adobe` production and `Adobe` sandbox live side-by-side, and a quick `accounts select <id>` swaps which one your auth service resolves.
+
+### Updating a credential in place
+
+A secret that rotates — a short-lived session cookie, an expiring personal access token, a
+rotated client secret — doesn't need a new credential each time. `ReplaceCredentialAsync`
+swaps the payload and keeps everything else, including the selection:
+
+```csharp
+var existing = (await manager.ListCredentialsAsync("Acis")).FirstOrDefault();
+if (existing is not null)
+{
+    await manager.ReplaceCredentialAsync(existing.AccountId, newPayloadJson, cancellationToken);
+}
+else
+{
+    var id = await manager.AddCredentialAsync("Acis", "session", "Production", newPayloadJson, cancellationToken);
+    await manager.SelectCredentialAsync(id, cancellationToken);
+}
+```
+
+It returns `false` when no credential has that id. Each shipped backend updates in a single
+write, so a failure partway can't lose the credential. If you implement `ICredentialManager`
+yourself you don't have to implement this member: a default implementation built on
+`ListCredentialsAsync` and `RestoreCredentialAsync` is inherited. That default is correct but
+not atomic, so override it if your store can do better.
 
 ### Custom encryption backend
 

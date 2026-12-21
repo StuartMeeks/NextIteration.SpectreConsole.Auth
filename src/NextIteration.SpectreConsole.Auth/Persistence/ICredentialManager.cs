@@ -157,6 +157,79 @@ namespace NextIteration.SpectreConsole.Auth.Persistence
         /// </remarks>
         /// <param name="cancellationToken">Cancels the operation; see the interface remarks.</param>
         Task RestoreCredentialAsync(CredentialExport credential, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Replaces the payload of an existing credential, keeping its account id,
+        /// account name, provider, environment, creation time and selection state.
+        /// </summary>
+        /// <param name="accountId">The account id (GUID) of the credential to update.</param>
+        /// <param name="credentialData">The new plaintext JSON payload to protect and persist.</param>
+        /// <param name="cancellationToken">Cancels the operation; see the interface remarks.</param>
+        /// <returns>
+        /// <see langword="true"/> if the credential existed and its payload was replaced;
+        /// <see langword="false"/> if no credential has that id, or the id is not a GUID.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="credentialData"/> is <see langword="null"/>.</exception>
+        /// <remarks>
+        /// <para>
+        /// This is the update path for a rotating secret — a session cookie, a personal access
+        /// token about to expire, a client secret being rotated. Unlike delete-then-add it keeps
+        /// the account id, so a selected credential stays selected and the next
+        /// <see cref="GetSelectedCredentialAsync"/> returns the new payload. Unlike
+        /// <see cref="RestoreCredentialAsync"/> it does not need a full
+        /// <see cref="CredentialExport"/>, and it never creates a credential that did not exist.
+        /// </para>
+        /// <para>
+        /// The credential is looked up by account id alone, like
+        /// <see cref="DeleteCredentialAsync"/> and <see cref="SelectCredentialAsync"/>, and a
+        /// malformed id is reported the same way they report it: <see langword="false"/>, not
+        /// an exception.
+        /// </para>
+        /// <para>
+        /// <b>Implementing this member is optional.</b> It was added in 2.4.0 with a default
+        /// implementation so that existing implementations of this interface keep compiling. The
+        /// default finds the credential through <see cref="GetProviderNamesAsync"/> and
+        /// <see cref="ListCredentialsAsync"/>, then writes it back through
+        /// <see cref="RestoreCredentialAsync"/> with the new payload. That is correct but not
+        /// atomic with respect to other writers: a credential deleted or re-selected between the
+        /// lookup and the write can be resurrected or re-selected. The three shipped backends
+        /// override it with a single in-place update. Implementations should do the same where
+        /// their store allows it.
+        /// </para>
+        /// </remarks>
+        async Task<bool> ReplaceCredentialAsync(string accountId, string credentialData, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(credentialData);
+            if (string.IsNullOrWhiteSpace(accountId) || !Guid.TryParse(accountId, out _))
+            {
+                return false;
+            }
+
+            foreach (var provider in await GetProviderNamesAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var credentials = await ListCredentialsAsync(provider, cancellationToken).ConfigureAwait(false);
+                var existing = credentials.FirstOrDefault(c => c.AccountId.Equals(accountId, StringComparison.OrdinalIgnoreCase));
+                if (existing is null)
+                {
+                    continue;
+                }
+
+                await RestoreCredentialAsync(new CredentialExport
+                {
+                    AccountId = existing.AccountId,
+                    AccountName = existing.AccountName,
+                    ProviderName = existing.ProviderName,
+                    Environment = existing.Environment,
+                    CredentialData = credentialData,
+                    CreatedAt = existing.CreatedAt,
+                    IsSelected = existing.IsSelected,
+                }, cancellationToken).ConfigureAwait(false);
+
+                return true;
+            }
+
+            return false;
+        }
     }
 
     /// <summary>

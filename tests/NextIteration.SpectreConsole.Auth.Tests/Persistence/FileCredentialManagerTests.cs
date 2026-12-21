@@ -1,3 +1,4 @@
+using System.Security.AccessControl;
 using System.Text.Json;
 
 using NextIteration.SpectreConsole.Auth.Commands;
@@ -865,6 +866,153 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
         /// decrypted data through the registered projection. Returns the raw
         /// payload under a single 'Fingerprint' column without any parsing.
         /// </summary>
+        // ---- ReplaceCredentialAsync (#113) ----
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_ReplacesPayload_AndPreservesEverythingElse()
+        {
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"cookie\":\"old\"}");
+            Assert.True(await manager.SelectCredentialAsync(id));
+            var before = Assert.Single(await manager.ListCredentialsAsync("Adobe"));
+
+            Assert.True(await manager.ReplaceCredentialAsync(id, "{\"cookie\":\"new\"}"));
+
+            Assert.Equal("{\"cookie\":\"new\"}", await manager.GetSelectedCredentialAsync("Adobe"));
+            Assert.Equal("{\"cookie\":\"new\"}", await manager.GetCredentialByIdAsync("Adobe", id));
+            var after = Assert.Single(await manager.ListCredentialsAsync("Adobe"));
+            Assert.Equal(before.AccountId, after.AccountId);
+            Assert.Equal(before.AccountName, after.AccountName);
+            Assert.Equal(before.ProviderName, after.ProviderName);
+            Assert.Equal(before.Environment, after.Environment);
+            Assert.Equal(before.CreatedAt, after.CreatedAt);
+            Assert.True(after.IsSelected);
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_LeavesSelectionAlone_WhenAnotherCredentialIsSelected()
+        {
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+            var selected = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"k\":\"selected\"}");
+            var other = await manager.AddCredentialAsync("Adobe", "sandbox", "Sandbox", "{\"k\":\"old\"}");
+            Assert.True(await manager.SelectCredentialAsync(selected));
+
+            Assert.True(await manager.ReplaceCredentialAsync(other, "{\"k\":\"new\"}"));
+
+            Assert.Equal("{\"k\":\"selected\"}", await manager.GetSelectedCredentialAsync("Adobe"));
+            Assert.Equal("{\"k\":\"new\"}", await manager.GetCredentialByIdAsync("Adobe", other));
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_UnknownId_ReturnsFalse_AndChangesNothing()
+        {
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"k\":\"v\"}");
+            string[] filesBefore = [.. Directory.GetFiles(temp.Path).Order()];
+
+            Assert.False(await manager.ReplaceCredentialAsync(Guid.NewGuid().ToString(), "{\"k\":\"new\"}"));
+
+            string[] filesAfter = [.. Directory.GetFiles(temp.Path).Order()];
+            Assert.Equal(filesBefore, filesAfter);
+            Assert.Equal("{\"k\":\"v\"}", await manager.GetCredentialByIdAsync("Adobe", id));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("not-a-guid")]
+        [InlineData("*")]
+        [InlineData("../escape")]
+        public async Task ReplaceCredentialAsync_InvalidId_ReturnsFalse(string accountId)
+        {
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+
+            Assert.False(await manager.ReplaceCredentialAsync(accountId, "{}"));
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_NullPayload_Throws()
+        {
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{}");
+
+            _ = await Assert.ThrowsAsync<ArgumentNullException>(() => manager.ReplaceCredentialAsync(id, null!));
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_RepairsAnUnreadableCredential()
+        {
+            // An undecryptable credential (#38) is a prime reason to replace one, so the
+            // replace must not need to read the old payload first.
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"k\":\"v\"}");
+            CredentialCorruption.CorruptPayload(temp.Path, "Adobe", id);
+            _ = await Assert.ThrowsAsync<InvalidOperationException>(() => manager.GetCredentialByIdAsync("Adobe", id));
+
+            Assert.True(await manager.ReplaceCredentialAsync(id, "{\"k\":\"fixed\"}"));
+
+            Assert.Equal("{\"k\":\"fixed\"}", await manager.GetCredentialByIdAsync("Adobe", id));
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_KeepsOwnerOnlyMode_OnUnix()
+        {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix mode bits; the Windows ACL equivalent is covered separately.");
+
+            using var temp = new TempDir();
+            var manager = CreateManager(temp.Path);
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{}");
+
+            Assert.True(await manager.ReplaceCredentialAsync(id, "{\"k\":\"new\"}"));
+
+#pragma warning disable CA1416 // Guarded by the skip above.
+            var mode = File.GetUnixFileMode(Path.Join(temp.Path, $"adobe_{id}.json"));
+#pragma warning restore CA1416
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_WithDpapi_ReplacesPayload_AndGrantsNoNewAccess()
+        {
+            Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI and Windows ACLs.");
+#pragma warning disable CA1416 // Guarded by the skip above.
+            using var temp = new TempDir();
+            var manager = new FileCredentialManager(new DpapiCredentialEncryption(), temp.Path);
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"k\":\"old\"}");
+            Assert.True(await manager.SelectCredentialAsync(id));
+            var file = new FileInfo(Path.Join(temp.Path, $"adobe_{id}.json"));
+            var grantsBefore = EffectiveGrants(file);
+
+            Assert.True(await manager.ReplaceCredentialAsync(id, "{\"k\":\"new\"}"));
+
+            Assert.Equal("{\"k\":\"new\"}", await manager.GetSelectedCredentialAsync("Adobe"));
+
+            // Compared as effective grants, not SDDL. ReplaceFile (AtomicFile's Windows
+            // primitive) re-applies the replaced file's ACL to the new one, which turns the
+            // inherited ACEs into explicit copies of themselves: the descriptor text changes
+            // while who can do what does not. The property that matters is that no principal
+            // gains access.
+            file.Refresh();
+            Assert.Equal(grantsBefore, EffectiveGrants(file));
+#pragma warning restore CA1416
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private static string[] EffectiveGrants(FileInfo file) =>
+        [
+            .. file.GetAccessControl()
+                .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(System.Security.Principal.SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Select(r => $"{r.AccessControlType} {r.IdentityReference.Value} {r.FileSystemRights}")
+                .Distinct()
+                .Order(),
+        ];
+
         private sealed class FakeAdobeSummaryProvider : ICredentialSummaryProvider
         {
             public string ProviderName => "Adobe";
