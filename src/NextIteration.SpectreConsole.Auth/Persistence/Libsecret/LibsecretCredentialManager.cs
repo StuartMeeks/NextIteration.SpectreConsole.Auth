@@ -436,6 +436,54 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Libsecret
             return Task.CompletedTask;
         }
 
+        /// <inheritdoc />
+        /// <remarks>
+        /// <para>
+        /// Re-stores the item with exactly the attributes it already carries, copied from the
+        /// keyring rather than rebuilt. The Secret Service replaces an item whose attributes
+        /// match exactly, so the secret is swapped in a single <c>CreateItem</c> call with no
+        /// window in which the credential is missing. Copying the attributes unchanged is
+        /// load-bearing: any difference — a reformatted <c>createdAt</c>, say — would make the
+        /// store add a second item alongside the first instead of replacing it.
+        /// </para>
+        /// <para>
+        /// Like <see cref="RestoreCredentialAsync"/>, the write goes to this manager's
+        /// collection. An item living in a different collection (written by a manager
+        /// configured with another <c>collection</c>) is not replaced there; the result is a
+        /// second item with the same attributes.
+        /// </para>
+        /// </remarks>
+        public Task<bool> ReplaceCredentialAsync(string accountId, string credentialData, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(credentialData);
+            if (!IsValidAccountId(accountId))
+            {
+                return Task.FromResult(false);
+            }
+
+            var match = SearchItems(
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [AttrApp] = _appIdentifier,
+                    [AttrKind] = KindCredential,
+                    [AttrAccount] = accountId,
+                },
+                loadSecrets: false, cancellationToken).FirstOrDefault();
+
+            if (match is null)
+            {
+                return Task.FromResult(false);
+            }
+
+            var attrs = new Dictionary<string, string>(match.Attributes, StringComparer.Ordinal);
+            var providerName = attrs.GetValueOrDefault(AttrProvider) ?? string.Empty;
+            var accountName = attrs.GetValueOrDefault(AttrLabel) ?? string.Empty;
+            var label = $"{_appIdentifier}: {providerName}/{accountName}";
+
+            StoreItem(cancellationToken, attrs, label, credentialData);
+            return Task.FromResult(true);
+        }
+
         // =========================
         // Internal helpers
         // =========================

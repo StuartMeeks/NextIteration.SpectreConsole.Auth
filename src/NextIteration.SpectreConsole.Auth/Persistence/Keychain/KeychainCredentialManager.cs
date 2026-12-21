@@ -368,6 +368,32 @@ namespace NextIteration.SpectreConsole.Auth.Persistence.Keychain
             return Task.CompletedTask;
         }
 
+        /// <inheritdoc />
+        /// <remarks>
+        /// Updates the item's <c>kSecValueData</c> in place with <c>SecItemUpdate</c>. Unlike
+        /// <see cref="RestoreCredentialAsync"/>, which deletes and re-adds, nothing is ever
+        /// missing from the keychain, every other attribute is untouched, and macOS keeps the
+        /// item's original creation date.
+        /// </remarks>
+        public Task<bool> ReplaceCredentialAsync(string accountId, string credentialData, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(credentialData);
+            if (!IsValidAccountId(accountId))
+            {
+                return Task.FromResult(false);
+            }
+
+            var match = FindItemByAccountId(accountId);
+            if (match is null)
+            {
+                return Task.FromResult(false);
+            }
+
+            UpdateItemData(match.Value.Service, match.Value.Account!, Encoding.UTF8.GetBytes(credentialData));
+            return Task.FromResult(true);
+        }
+
         // =========================
         // Internal helpers
         // =========================

@@ -538,6 +538,64 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
             }
         }
 
+        // ---- ReplaceCredentialAsync (#113) ----
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_ReplacesPayload_AndPreservesEverythingElse()
+        {
+            Assert.SkipWhen(_skip, SkipReason);
+
+            var manager = NewManager();
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"cookie\":\"old\"}");
+            Assert.True(await RetryHelper.UntilTrueAsync(() => manager.SelectCredentialAsync(id)));
+            var before = Assert.Single(await RetryHelper.UntilAsync(
+                () => manager.ListCredentialsAsync("Adobe"),
+                r => r.Count() == 1 && r.First().IsSelected));
+
+            Assert.True(await manager.ReplaceCredentialAsync(id, "{\"cookie\":\"new\"}"));
+
+            Assert.Equal("{\"cookie\":\"new\"}", await RetryHelper.UntilAsync(
+                () => manager.GetSelectedCredentialAsync("Adobe"),
+                v => v == "{\"cookie\":\"new\"}"));
+            Assert.Equal("{\"cookie\":\"new\"}", await manager.GetCredentialByIdAsync("Adobe", id));
+
+            // Exactly one item: an in-place update, not an added second item.
+            var after = Assert.Single(await manager.ListCredentialsAsync("Adobe"));
+            Assert.Equal(before.AccountId, after.AccountId);
+            Assert.Equal(before.AccountName, after.AccountName);
+            Assert.Equal(before.ProviderName, after.ProviderName);
+            Assert.Equal(before.Environment, after.Environment);
+            // SecItemUpdate keeps the creation date; Restore (delete + add) cannot.
+            Assert.Equal(before.CreatedAt, after.CreatedAt);
+            Assert.True(after.IsSelected);
+        }
+
+        [Fact]
+        public async Task ReplaceCredentialAsync_UnknownId_ReturnsFalse_AndChangesNothing()
+        {
+            Assert.SkipWhen(_skip, SkipReason);
+
+            var manager = NewManager();
+            var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"k\":\"v\"}");
+            _ = Assert.Single(await RetryHelper.UntilAsync(() => manager.ListCredentialsAsync("Adobe"), r => r.Count() == 1));
+
+            Assert.False(await manager.ReplaceCredentialAsync(Guid.NewGuid().ToString(), "{\"k\":\"new\"}"));
+
+            _ = Assert.Single(await manager.ListCredentialsAsync("Adobe"));
+            Assert.Equal("{\"k\":\"v\"}", await manager.GetCredentialByIdAsync("Adobe", id));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("not-a-guid")]
+        public async Task ReplaceCredentialAsync_InvalidId_ReturnsFalse(string accountId)
+        {
+            Assert.SkipWhen(_skip, SkipReason);
+
+            Assert.False(await NewManager().ReplaceCredentialAsync(accountId, "{}"));
+        }
+
+
         private sealed class FakeAdobeSummaryProvider : ICredentialSummaryProvider
         {
             public string ProviderName => "Adobe";
