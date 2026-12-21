@@ -977,7 +977,7 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
         }
 
         [Fact]
-        public async Task ReplaceCredentialAsync_WithDpapi_ReplacesPayload_AndKeepsTheFileAcl()
+        public async Task ReplaceCredentialAsync_WithDpapi_ReplacesPayload_AndGrantsNoNewAccess()
         {
             Assert.SkipWhen(!OperatingSystem.IsWindows(), "DPAPI and Windows ACLs.");
 #pragma warning disable CA1416 // Guarded by the skip above.
@@ -986,15 +986,32 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
             var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"k\":\"old\"}");
             Assert.True(await manager.SelectCredentialAsync(id));
             var file = new FileInfo(Path.Join(temp.Path, $"adobe_{id}.json"));
-            var aclBefore = file.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            var grantsBefore = EffectiveGrants(file);
 
             Assert.True(await manager.ReplaceCredentialAsync(id, "{\"k\":\"new\"}"));
 
             Assert.Equal("{\"k\":\"new\"}", await manager.GetSelectedCredentialAsync("Adobe"));
+
+            // Compared as effective grants, not SDDL. ReplaceFile (AtomicFile's Windows
+            // primitive) re-applies the replaced file's ACL to the new one, which turns the
+            // inherited ACEs into explicit copies of themselves: the descriptor text changes
+            // while who can do what does not. The property that matters is that no principal
+            // gains access.
             file.Refresh();
-            Assert.Equal(aclBefore, file.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access));
+            Assert.Equal(grantsBefore, EffectiveGrants(file));
 #pragma warning restore CA1416
         }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private static string[] EffectiveGrants(FileInfo file) =>
+        [
+            .. file.GetAccessControl()
+                .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(System.Security.Principal.SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Select(r => $"{r.AccessControlType} {r.IdentityReference.Value} {r.FileSystemRights}")
+                .Distinct()
+                .Order(),
+        ];
 
         private sealed class FakeAdobeSummaryProvider : ICredentialSummaryProvider
         {

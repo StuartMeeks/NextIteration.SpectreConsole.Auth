@@ -647,7 +647,9 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
                 () => manager.ListCredentialsAsync("Adobe"),
                 r => r.Count() == 1 && r.First().IsSelected));
 
-            Assert.True(await manager.ReplaceCredentialAsync(id, "{\"cookie\":\"new\"}"));
+            // Retried like the other mutating calls here: a just-written item can briefly
+            // miss the by-id lookup on the macOS runners (#61). Replace is idempotent.
+            Assert.True(await RetryHelper.UntilTrueAsync(() => manager.ReplaceCredentialAsync(id, "{\"cookie\":\"new\"}")));
 
             Assert.Equal("{\"cookie\":\"new\"}", await RetryHelper.UntilAsync(
                 () => manager.GetSelectedCredentialAsync("Adobe"),
