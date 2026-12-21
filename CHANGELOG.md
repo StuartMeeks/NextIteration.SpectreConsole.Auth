@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-21
+
+Adds **`ICredentialManager.ReplaceCredentialAsync`**, which updates a stored credential's secret
+in place, and an opt-in **`accounts replace`** command built on it (#113).
+
+Both are additive. `ReplaceCredentialAsync` has a default implementation, so an existing
+`ICredentialManager` implementation keeps compiling, and `ICredentialReplacer` is optional.
+The provider packages need no re-cut: their `[2.x, 3.0.0)` range admits 2.4.0. A range
+resolves to its floor, though, so a CLI that wants `ReplaceCredentialAsync` must reference
+2.4.0 directly.
+
 ### Added
 
 - **`ICredentialManager.ReplaceCredentialAsync(accountId, credentialData)`** updates a stored
@@ -36,9 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It returns no environment, so the environment can't change. The command does not re-run
   `ICredentialCollector` because a collector builds a credential from scratch: it would ask
   for every field again, including the environment.
-
-Both are additive. The provider packages' `[2.x, 3.0.0)` range admits this release without a
-re-cut.
 
 ### Changed
 
@@ -1028,7 +1036,8 @@ Consumers needed a way to read a specific stored credential's secret at runtime 
 - SourceLink, deterministic builds, embedded symbols, published symbol packages.
 - `TreatWarningsAsErrors=true`, `AnalysisLevel=latest` — zero-warning public API.
 
-[Unreleased]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.4.0
 [2.3.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.3.0
 [2.2.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.2.0
 [2.1.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.1.0
