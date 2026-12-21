@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Keychain backend no longer returns from a write before every lookup can see it.**
+  It reads through three query shapes: an exact service + account lookup, a per-provider
+  scan used by `list`, and an app-wide scan used to find a credential by id alone. Under
+  concurrent keychain access a write can show up in one before another. `AddCredentialAsync`
+  confirmed a new item only through the exact lookup, so an immediate
+  `SelectCredentialAsync`, `DeleteCredentialAsync` or `ReplaceCredentialAsync` could miss it
+  through the app-wide scan and return `false`. Every write (add, delete, restore, replace,
+  and the selection record that select and delete maintain) now waits until all the paths
+  agree. It polls every 25 ms, gives up after about a second, and in the usual case passes
+  on the first check. This is the root cause of the intermittent macOS CI failures that
+  have been patched test by test with retries (#61): `RestoreCredentialAsync_…`,
+  `GetCredentialByIdAsync_DoesNotMutateSelection`, and the new replace test.
+- **`accounts add` reports a failed select instead of claiming success.** After adding, it
+  offers to make the new credential active. It discarded the result of that select and
+  always printed "Credential selected as active.", so the race above left nothing selected
+  while the user was told otherwise. It now says so and gives the `accounts select <id>` to
+  run.
+
 ## [2.4.0] — 2026-12-21
 
 Adds **`ICredentialManager.ReplaceCredentialAsync`**, which updates a stored credential's secret

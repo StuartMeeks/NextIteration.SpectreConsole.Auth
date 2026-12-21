@@ -108,7 +108,7 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
 
             var manager = NewManager();
             var id = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{\"apiKey\":\"secret\"}");
-            _ = await manager.SelectCredentialAsync(id);
+            Assert.True(await manager.SelectCredentialAsync(id));
             var exported = Assert.Single(await RetryHelper.UntilAsync(() => manager.ExportCredentialsAsync(), r => r.Count == 1));
 
             // Simulate an import: drop it, then restore from the export record.
@@ -260,7 +260,7 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
             var manager = NewManager();
             var selectedId = await manager.AddCredentialAsync("Adobe", "selected", "Production", "{\"a\":1}");
             var otherId = await manager.AddCredentialAsync("Adobe", "other", "Production", "{\"b\":2}");
-            _ = await manager.SelectCredentialAsync(selectedId);
+            Assert.True(await manager.SelectCredentialAsync(selectedId));
 
             _ = await manager.GetCredentialByIdAsync("Adobe", otherId);
 
@@ -313,7 +313,7 @@ namespace NextIteration.SpectreConsole.Auth.Tests.Persistence
 
             var manager = NewManager();
             var accountId = await manager.AddCredentialAsync("Adobe", "prod", "Production", "{}");
-            _ = await manager.SelectCredentialAsync(accountId);
+            Assert.True(await manager.SelectCredentialAsync(accountId));
 
             var unrelated = await manager.AddCredentialAsync("Airtable", "main", "Production", "{}");
             Assert.True(await RetryHelper.UntilTrueAsync(() => manager.SelectCredentialAsync(unrelated)));
