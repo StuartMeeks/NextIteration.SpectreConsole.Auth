@@ -211,10 +211,14 @@ What actually helps:
   separate OS account that doesn't have your credentials directory or keyring. Don't approve shell access
   on a machine holding production credentials unless you'd hand those credentials to the agent directly.
 - **Give credentials as little power as possible.** Use least-privilege, short-lived tokens where the
-  provider allows it, so a leaked token is worth less and expires sooner.
-- **Rotate and remove.** `accounts replace` (or `ReplaceCredentialAsync`) swaps in a new secret without
-  re-adding the account, and `accounts delete` removes credentials you no longer need. Do both after
-  anything suspicious has run as you.
+  provider allows it, so a leaked token is worth less and expires sooner. Each
+  [official provider's README](#official-provider-packages) says how for that service. For example,
+  from 2.5.0 the GitHub provider saves each refreshed token back to the store, which makes
+  expiring tokens practical.
+- **Rotate and remove.** Revoke a secret at the provider, then store its replacement. Where the
+  provider supports it, `accounts replace` (or `ReplaceCredentialAsync`) swaps the new secret in
+  without re-adding the account; otherwise `accounts add` the new one, `accounts select` it and
+  `accounts delete` the old one. Do this after anything suspicious has run as you.
 
 **Hardening with `AdditionalEntropy`:**
 
@@ -242,11 +246,24 @@ The real security boundary is the **filesystem permissions on the credentials di
 - **Unix:** mode `0700` on the directory, `0600` on every file.
 - **Windows:** ACL inheritance disabled, explicit `FullControl` for the current user and `SYSTEM` only.
 
-For cryptographically stronger isolation:
+### Choosing a backend
 
-- **Windows:** switch to DPAPI via `CredentialEncryptionFactory.CreateDpapi()`.
-- **macOS:** opt into the experimental Keychain backend — see [Advanced](#macos-keychain-backend-experimental) below.
-- **Linux:** opt into the experimental libsecret backend — see [Advanced](#linux-libsecret-backend-experimental) below.
+The file backend is the default because it works everywhere, including containers, CI and SSH-only
+servers. Where the OS has a secret store, prefer it. Credentials then can't be read from a copy of
+your files (a backup, a synced home directory, a disk image) without your OS login, and you don't
+have to find somewhere safe to keep `AdditionalEntropy`.
+
+| Where your CLI runs | Recommended backend |
+|---|---|
+| Windows | DPAPI, via `CredentialEncryptionFactory.CreateDpapi()`. See [Switching to DPAPI](#switching-to-dpapi-on-windows). |
+| macOS | Keychain (`UseKeychain`). The only backend that can ask before another app reads an item. See [macOS Keychain backend](#macos-keychain-backend-experimental). |
+| Linux desktop | libsecret (`UseKeyring`), with GNOME Keyring. See [Linux libsecret backend](#linux-libsecret-backend-experimental). |
+| Headless Linux, containers, CI | The file backend with `AdditionalEntropy` from a secret the environment already protects. |
+
+The Keychain and libsecret backends are still marked experimental, and switching backend doesn't
+carry stored credentials across. Move them with `accounts export` and `accounts import` (see
+[Moving credentials between machines](#moving-credentials-between-machines)). None of these backends
+stops code running as you; see [Who can read your credentials](#who-can-read-your-credentials).
 
 ---
 

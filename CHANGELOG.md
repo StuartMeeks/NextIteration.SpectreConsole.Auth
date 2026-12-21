@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- **Backend recommendation.** A new *Choosing a backend* section in the security model
+  recommends the OS secret store where there is one (DPAPI on Windows, Keychain on macOS,
+  libsecret on a Linux desktop) and the file backend with `AdditionalEntropy` for headless
+  machines. It says plainly that none of them stops code running as the user.
+- **Rotation guidance no longer implies every provider supports `accounts replace`.**
+  Replacing is opt-in per provider and the official providers don't implement it yet, so the
+  advice now gives the `add` / `select` / `delete` route too, and points at each provider's
+  README for how to get least-privilege or expiring tokens.
 - **README warns that any code running as the user, including AI coding agents, can use stored
   credentials.** A callout at the top and a new "Who can read your credentials" section in the
   security model. The library protects credentials from other users and from stolen copies of the
