@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.2] — 2026-12-21
+
+Documentation-only release, so the security guidance below reaches the README on NuGet. No code
+or API changes.
+
 ### Documentation
 
 - **Backend recommendation.** A new *Choosing a backend* section in the security model
@@ -25,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files, not from programs running under the user's own account, and an agent with shell access is
   one of those. The section covers each backend (only Keychain offers partial protection) and what
   actually helps: keeping agents away from credentials, using least-privilege short-lived tokens, and
-  rotating or removing credentials. Documentation only; no package change.
+  rotating or removing credentials.
 
 ## [2.4.1] — 2026-12-21
 
@@ -1083,7 +1088,8 @@ Consumers needed a way to read a specific stored credential's secret at runtime 
 - SourceLink, deterministic builds, embedded symbols, published symbol packages.
 - `TreatWarningsAsErrors=true`, `AnalysisLevel=latest` — zero-warning public API.
 
-[Unreleased]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/compare/v2.4.1...HEAD
+[Unreleased]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/compare/v2.4.2...HEAD
+[2.4.2]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.4.2
 [2.4.1]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.4.1
 [2.4.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.4.0
 [2.3.0]: https://github.com/StuartMeeks/NextIteration.SpectreConsole.Auth/releases/tag/v2.3.0
