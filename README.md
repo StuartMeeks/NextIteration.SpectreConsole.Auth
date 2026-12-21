@@ -10,6 +10,15 @@ Encrypted credential storage and ready-made `accounts` commands for CLI tools bu
 
 Stop copy-pasting the same `~/.app/creds.json` + AES boilerplate into every CLI you build. Drop this package in, register your provider, and `my-cli accounts add` / `list` / `select` / `delete` just works — with AES-GCM encryption, atomic writes, hardened filesystem permissions, and a pluggable model for any provider your tool talks to.
 
+> [!WARNING]
+> **Any program running as your user can use these credentials — and that includes AI coding agents.**
+> This library protects stored credentials from *other users* on the machine and from someone who copies
+> the files without your secrets. It cannot protect them from code running under *your own* account:
+> malware, a compromised package dependency, or an AI agent you've given a terminal. Such a program can
+> decrypt the store directly or simply run your CLI and act with whatever credentials it holds. Don't give
+> an agent shell access where credentials it shouldn't use are stored. See
+> [Who can read your credentials](#who-can-read-your-credentials).
+
 ---
 
 ## Features
@@ -172,6 +181,40 @@ Credentials are encrypted with **AES-GCM** (authenticated — tampering is detec
 
 - **Anyone who obtains a copy of the credentials directory.** The KEK is derived from the (non-secret, stored) header salt and a fixed constant, so the `.keystore` is self-describing: whoever has the files can derive the KEK and decrypt. In default mode the store is portable *by design*, and the boundary is purely the filesystem permissions. Close this gap by supplying `AdditionalEntropy` (see below) or by using DPAPI / a platform keychain.
 - A compromised running process: once your CLI has decrypted a credential in memory, it's in memory.
+- **Any code running as your user, including AI agents.** See the next section.
+
+### Who can read your credentials
+
+The protections above are aimed at *other* users and at stolen copies of the files. None of them can tell
+you apart from another program running under your own account. If something can run commands as you, it
+can read your credentials. It doesn't need to break any encryption: it can decrypt the store the same way
+your CLI does, or it can run your CLI and let it do the work.
+
+That makes AI coding agents worth thinking about specifically. An agent that can run shell commands on your
+machine (to build, test or "just check something") has the same access to your credentials as you do, and
+an agent that is confused or manipulated by text it reads (a malicious README, issue or web page) can use
+them. The same goes for any dependency or tool that runs code as you.
+
+How each backend fares against code running as you:
+
+| Backend | Same-user code can read credentials? |
+|---|---|
+| File (default mode) | **Yes.** The boundary is filesystem permissions, which your own processes pass. |
+| File with `AdditionalEntropy` | **Yes**, if that code can also reach the entropy. Usually it can: an environment variable, a file, or a value compiled into your CLI. |
+| Windows DPAPI | **Yes.** DPAPI keys are bound to your Windows login, so any process running as you can decrypt. |
+| Linux libsecret | **Yes**, while the keyring is unlocked, which is normally the whole time you're logged in. |
+| macOS Keychain | **Partly.** macOS can ask before an item is read by an application other than the one that stored it. The check is per application binary, though, and it doesn't stop a program running your CLI itself. |
+
+What actually helps:
+
+- **Keep agents away from credentials they shouldn't use.** Run them in a container, VM, dev container or
+  separate OS account that doesn't have your credentials directory or keyring. Don't approve shell access
+  on a machine holding production credentials unless you'd hand those credentials to the agent directly.
+- **Give credentials as little power as possible.** Use least-privilege, short-lived tokens where the
+  provider allows it, so a leaked token is worth less and expires sooner.
+- **Rotate and remove.** `accounts replace` (or `ReplaceCredentialAsync`) swaps in a new secret without
+  re-adding the account, and `accounts delete` removes credentials you no longer need. Do both after
+  anything suspicious has run as you.
 
 **Hardening with `AdditionalEntropy`:**
 

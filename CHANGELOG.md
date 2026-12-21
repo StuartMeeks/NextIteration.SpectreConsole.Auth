@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **README warns that any code running as the user, including AI coding agents, can use stored
+  credentials.** A callout at the top and a new "Who can read your credentials" section in the
+  security model. The library protects credentials from other users and from stolen copies of the
+  files, not from programs running under the user's own account, and an agent with shell access is
+  one of those. The section covers each backend (only Keychain offers partial protection) and what
+  actually helps: keeping agents away from credentials, using least-privilege short-lived tokens, and
+  rotating or removing credentials. Documentation only; no package change.
+
 ## [2.4.1] — 2026-12-21
 
 Fixes a race in the **macOS Keychain backend**: a call made straight after a write could miss
